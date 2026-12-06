@@ -21,17 +21,44 @@ jobs:
 
       - name: Find project and build
         run: |
-          echo "=== files in repo ==="
-          find . -maxdepth 3 -not -path './.git/*' | sort | head -80
-          BUILD_FILE=$(find . -name build.gradle -not -path './.git/*' | head -1)
-          if [ -z "$BUILD_FILE" ]; then
-            echo "ERROR: build.gradle not found - the project files were not uploaded"
+          echo "=== repo files ==="
+          find . -maxdepth 4 -not -path './.git/*' | sort | head -100
+
+          PROJ=""
+          for f in $(find . -name build.gradle -not -path './.git/*'); do
+            d=$(dirname "$f")
+            if [ -d "$d/src/main/java" ]; then PROJ="$d"; break; fi
+          done
+
+          if [ -z "$PROJ" ]; then
+            Z=$(find . -maxdepth 2 -name '*.zip' -not -path './.git/*' | head -1)
+            if [ -n "$Z" ]; then
+              echo "No src folder found - unpacking $Z"
+              mkdir -p "$RUNNER_TEMP/unz"
+              unzip -q "$Z" -d "$RUNNER_TEMP/unz"
+              for f in $(find "$RUNNER_TEMP/unz" -name build.gradle); do
+                d=$(dirname "$f")
+                if [ -d "$d/src/main/java" ]; then PROJ="$d"; break; fi
+              done
+            fi
+          fi
+
+          if [ -z "$PROJ" ]; then
+            echo "ERROR: no project with src/main/java found. Upload the src folder or the source zip."
             exit 1
           fi
-          DIR=$(dirname "$BUILD_FILE")
-          echo "=== building in $DIR ==="
-          cd "$DIR"
+
+          echo "=== building in $PROJ ==="
+          cd "$PROJ"
           gradle build --no-daemon --stacktrace
+
+          JAR=$(ls build/libs/*.jar | head -1)
+          N=$(unzip -l "$JAR" | grep -c '\.class' || true)
+          echo "classes inside jar: $N"
+          if [ "$N" -lt 5 ]; then
+            echo "ERROR: the jar is empty"
+            exit 1
+          fi
           mkdir -p "$GITHUB_WORKSPACE/jar-out"
           cp build/libs/*.jar "$GITHUB_WORKSPACE/jar-out/"
 
