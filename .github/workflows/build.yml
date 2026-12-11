@@ -19,50 +19,54 @@ jobs:
         with:
           gradle-version: 8.1.1
 
-      - name: Find project and build
+      - name: Find the NEWEST mod project and build it
         run: |
-          echo "=== repo files ==="
-          find . -maxdepth 4 -not -path './.git/*' | sort | head -100
+          set -e
+          echo "=== files in repo (top levels) ==="
+          find . -maxdepth 3 -not -path './.git/*' | sort | head -80
 
-          PROJ=""
-          for f in $(find . -name build.gradle -not -path './.git/*'); do
-            d=$(dirname "$f")
-            if [ -d "$d/src/main/java" ]; then PROJ="$d"; break; fi
+          CANDS=()
+          add_dir() {
+            d=$(dirname "$1")
+            if [ -d "$d/src/main/java" ]; then CANDS+=("$d"); fi
+          }
+          while IFS= read -r f; do add_dir "$f"; done < <(find . -name build.gradle -not -path './.git/*')
+          i=0
+          while IFS= read -r z; do
+            i=$((i+1))
+            mkdir -p "$RUNNER_TEMP/unz$i"
+            unzip -q -o "$z" -d "$RUNNER_TEMP/unz$i" || true
+            while IFS= read -r f; do add_dir "$f"; done < <(find "$RUNNER_TEMP/unz$i" -name build.gradle)
+          done < <(find . -name '*.zip' -not -path './.git/*')
+
+          best=""; bestv="0"
+          for d in "${CANDS[@]}"; do
+            v=$(grep -oP "^version = '\K[0-9.]+" "$d/build.gradle" | head -1 || true)
+            v=${v:-0}
+            echo "candidate: $d  (mod version $v)"
+            top=$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)
+            if [ "$top" = "$v" ] && [ "$v" != "$bestv" ]; then best="$d"; bestv="$v"; fi
           done
 
-          if [ -z "$PROJ" ]; then
-            Z=$(find . -maxdepth 2 -name '*.zip' -not -path './.git/*' | head -1)
-            if [ -n "$Z" ]; then
-              echo "No src folder found - unpacking $Z"
-              mkdir -p "$RUNNER_TEMP/unz"
-              unzip -q "$Z" -d "$RUNNER_TEMP/unz"
-              for f in $(find "$RUNNER_TEMP/unz" -name build.gradle); do
-                d=$(dirname "$f")
-                if [ -d "$d/src/main/java" ]; then PROJ="$d"; break; fi
-              done
-            fi
-          fi
-
-          if [ -z "$PROJ" ]; then
-            echo "ERROR: no project with src/main/java found. Upload the src folder or the source zip."
+          if [ -z "$best" ]; then
+            echo "ERROR: no mod project (a folder with build.gradle + src/main/java) was found in the repo or in a zip."
             exit 1
           fi
-
-          echo "=== building in $PROJ ==="
-          cd "$PROJ"
+          echo "=== building the NEWEST project: $best (version $bestv) ==="
+          cd "$best"
           gradle build --no-daemon --stacktrace
 
-          JAR=$(ls build/libs/*.jar | head -1)
+          JAR=$(ls build/libs/*.jar | grep -v -- '-sources' | head -1)
           N=$(unzip -l "$JAR" | grep -c '\.class' || true)
-          echo "classes inside jar: $N"
+          echo "built $JAR : $N classes inside"
           if [ "$N" -lt 5 ]; then
-            echo "ERROR: the jar is empty"
+            echo "ERROR: the jar is empty (only $N classes)"
             exit 1
           fi
           mkdir -p "$GITHUB_WORKSPACE/jar-out"
-          cp build/libs/*.jar "$GITHUB_WORKSPACE/jar-out/"
+          cp "$JAR" "$GITHUB_WORKSPACE/jar-out/"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: hollowwoman-jar
+          name: mrsshaye-jar
           path: jar-out/*.jar
